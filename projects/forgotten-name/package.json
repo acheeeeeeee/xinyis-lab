@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.mjs",
     "start:open": "node server.mjs --open",
-    "mock": "node server.mjs --open --mock"
+    "mock": "node server.mjs --open"
   },
   "engines": {
     "node": ">=18"

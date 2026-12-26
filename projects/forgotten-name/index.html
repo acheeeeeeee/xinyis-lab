@@ -425,7 +425,7 @@
 
   <section id="settingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
     <header class="modal__header">
-      <div><p class="eyebrow">本地代理</p><h2 id="settingsTitle">DeepSeek 设置</h2></div>
+      <div><p class="eyebrow">本地代理</p><h2 id="settingsTitle">运行设置</h2></div>
       <button class="icon-button" type="button" data-action="close-modal" aria-label="关闭设置"><span data-icon="x"></span></button>
     </header>
     <div class="modal__body">
@@ -434,12 +434,16 @@
         <div><strong>正在检查本地代理</strong><small>等待 /api/status 返回…</small></div>
       </div>
       <label class="field">
-        <span>本次会话 API Key <em>推荐写入 .env</em></span>
+        <span>运行模式</span>
+        <select id="modeSelect"><option value="mock">模拟模式（无需 Key）</option><option value="ai">真实 AI 模式（DeepSeek）</option></select>
+      </label>
+      <label class="field">
+        <span>本次会话 API Key <em>真实 AI 模式需要</em></span>
         <div class="input-with-button">
           <input id="sessionKeyInput" type="password" placeholder="sk-…（只保存在当前浏览器会话）" autocomplete="off" spellcheck="false">
           <button class="icon-button icon-button--bordered" id="toggleKeyVisibility" type="button" aria-label="显示密钥" title="显示或隐藏密钥"><span data-icon="eye"></span></button>
         </div>
-        <small class="field-note">若本地代理已通过环境变量配置密钥，此处可以留空。密钥不会写入存档文件。</small>
+        <small class="field-note">仅保存在当前标签页的 sessionStorage，不会写入存档。模拟模式无需填写。</small>
       </label>
       <div class="form-grid">
         <label class="field">
@@ -466,7 +470,7 @@
       </div>
       <div class="modal-note">
         <span data-icon="shield-check"></span>
-        <p>DeepSeek 请求由本机代理转发。请勿把包含真实密钥的 <code>.env</code> 发给他人或上传到公开仓库。</p>
+        <p>真实 AI 请求通过服务器转发至 DeepSeek；请只在信任的 HTTPS 站点填写密钥。</p>
       </div>
     </div>
     <footer class="modal__footer">

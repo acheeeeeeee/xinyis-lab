@@ -6,18 +6,22 @@ import { spawn } from "node:child_process";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OPEN_BROWSER = process.argv.includes("--open");
-const FORCE_MOCK = process.argv.includes("--mock");
+loadDotEnv(path.join(ROOT, ".env"));
 const PUBLIC_MODE = process.env.HWFN_PUBLIC === "1";
 const PUBLIC_ORIGIN = process.env.HWFN_PUBLIC_ORIGIN || "";
-if (PUBLIC_MODE && !PUBLIC_ORIGIN.startsWith("https://")) throw new Error("公开模式必须配置 HTTPS HWFN_PUBLIC_ORIGIN");
-
-loadDotEnv(path.join(ROOT, ".env"));
+if (PUBLIC_MODE) {
+  let origin;
+  try { origin = new URL(PUBLIC_ORIGIN); } catch { /* invalid origin */ }
+  if (!origin || origin.protocol !== "https:" || origin.origin !== PUBLIC_ORIGIN) {
+    throw new Error("公开模式必须配置完整的 HTTPS HWFN_PUBLIC_ORIGIN（不含路径或末尾斜杠）");
+  }
+}
 
 const HOST = process.env.HOST || "127.0.0.1";
 const BASE_PORT = Number.parseInt(process.env.PORT || "4173", 10);
 const DEEPSEEK_BASE_URL = (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
 const DEFAULT_MODEL = process.env.DEEPSEEK_MODEL || "deepseek-chat";
-const MOCK_MODE = FORCE_MOCK || process.env.HWFN_MOCK === "1";
+const rateBuckets = new Map();
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -385,7 +389,9 @@ async function handleChat(req, res) {
   const temperature = clampNumber(body.temperature, 0.1, 1.4, 0.85);
   const maxTokens = clampNumber(body.max_tokens, 600, 6000, 2600);
 
-  if (MOCK_MODE) {
+  const mode = body.mode ?? "mock";
+  if (!["mock", "ai"].includes(mode)) throw Object.assign(new Error("无效的运行模式"), { status: 400, code: "invalid_mode" });
+  if (mode === "mock") {
     const mock = makeMockTurn(messages);
     sendJson(res, 200, {
       content: JSON.stringify(mock),
@@ -399,14 +405,25 @@ async function handleChat(req, res) {
   const sessionKey = typeof req.headers["x-deepseek-api-key"] === "string"
     ? req.headers["x-deepseek-api-key"].trim()
     : "";
-  const apiKey = sessionKey || (PUBLIC_MODE ? "" : process.env.DEEPSEEK_API_KEY || "");
+  const apiKey = sessionKey;
   if (!apiKey) {
-    throw Object.assign(new Error("尚未配置 DeepSeek API Key。请在设置中临时填写，或复制 .env.example 为 .env 后写入 DEEPSEEK_API_KEY。"), {
+    throw Object.assign(new Error("尚未配置 DeepSeek API Key。请在设置中填写本次会话密钥。"), {
       status: 401,
       code: "missing_api_key"
     });
   }
 
+  const now = Date.now();
+  for (const [address, bucket] of rateBuckets) if (bucket.reset <= now) rateBuckets.delete(address);
+  // Do not trust client-supplied forwarding headers.
+  const address = req.socket.remoteAddress || "unknown";
+  const bucket = rateBuckets.get(address) || { count: 0, reset: now + 60_000 };
+  if (bucket.count >= 20) {
+    res.setHeader("Retry-After", String(Math.max(1, Math.ceil((bucket.reset - now) / 1000))));
+    throw Object.assign(new Error("请求过于频繁，请稍后重试。"), { status: 429, code: "rate_limited" });
+  }
+  bucket.count++;
+  rateBuckets.set(address, bucket);
   const payload = {
     model,
     messages,
@@ -436,7 +453,7 @@ async function handleChat(req, res) {
       ? "当前运行环境禁止访问外网（EACCES）。请退出受限环境后，用 start.cmd 或普通 PowerShell 启动本地代理。"
       : causeCode === "ENOTFOUND"
         ? "无法解析 api.deepseek.com（ENOTFOUND），请检查网络或 DNS。"
-        : `无法连接 DeepSeek：${error.message}${causeCode ? `（${causeCode}）` : ""}`;
+        : `无法连接 DeepSeek${causeCode ? `（${causeCode}）` : ""}。`;
     throw Object.assign(new Error(timedOut ? "DeepSeek 响应超时，请稍后重试。" : connectionMessage), {
       status: timedOut ? 504 : 502,
       code: timedOut ? "upstream_timeout" : "upstream_unreachable"
@@ -452,7 +469,7 @@ async function handleChat(req, res) {
   }
 
   if (!upstream.ok) {
-    const upstreamMessage = data?.error?.message || raw.slice(0, 400) || `HTTP ${upstream.status}`;
+    const upstreamMessage = String(data?.error?.message || `HTTP ${upstream.status}`).split(apiKey).join("[已隐藏]").slice(0, 400);
     throw Object.assign(new Error(`DeepSeek 请求失败：${upstreamMessage}`), {
       status: upstream.status === 401 ? 401 : 502,
       code: "deepseek_error",
@@ -492,13 +509,22 @@ function serveStatic(req, res, pathname) {
     return;
   }
 
+  if (decoded.split(/[\\/]/).some((segment) => segment === ".." || segment === ".")) {
+    sendJson(res, 403, { error: { message: "禁止访问" } });
+    return;
+  }
   const filePath = path.resolve(ROOT, decoded);
   if (filePath !== path.join(ROOT, "index.html") && !filePath.startsWith(ROOT + path.sep)) {
     sendJson(res, 403, { error: { message: "禁止访问" } });
     return;
   }
 
-  fs.stat(filePath, (statError, stat) => {
+  fs.realpath(filePath, (realError, realPath) => {
+    if (realError || !realPath.startsWith(ROOT + path.sep)) {
+      sendJson(res, 404, { error: { message: "未找到该文件" } });
+      return;
+    }
+  fs.stat(realPath, (statError, stat) => {
     if (statError || !stat.isFile()) {
       sendJson(res, 404, { error: { message: "未找到该文件" } });
       return;
@@ -508,7 +534,8 @@ function serveStatic(req, res, pathname) {
       "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
       "Cache-Control": [".html", ".css", ".js"].includes(ext) ? "no-cache" : "public, max-age=3600"
     });
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(realPath).pipe(res);
+  });
   });
 }
 
@@ -518,8 +545,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/status") {
       sendJson(res, 200, {
         ok: true,
-        mock: MOCK_MODE,
-        hasServerKey: !PUBLIC_MODE && Boolean(process.env.DEEPSEEK_API_KEY),
+        modes: ["mock", "ai"],
         defaultModel: DEFAULT_MODEL,
         provider: "DeepSeek",
         version: "1.0.0"
@@ -541,7 +567,7 @@ const server = http.createServer(async (req, res) => {
     sendJson(res, 405, { error: { message: "不支持的请求方法" } });
   } catch (error) {
     const status = error?.status || 500;
-    if (status >= 500) console.error("[server]", error);
+    if (status >= 500) console.error("[server]", error?.code || "server_error");
     sendJson(res, status, {
       error: {
         message: error?.message || "服务器内部错误",
@@ -566,10 +592,7 @@ function listen(port, attemptsLeft = 10) {
     console.log("");
     console.log("《霍格沃茨：被遗忘的名字》");
     console.log(`本地地址：${url}`);
-    console.log(`运行模式：${MOCK_MODE ? "模拟引擎（无需 API Key）" : "DeepSeek"}`);
-    if (!MOCK_MODE) {
-      console.log(`服务端密钥：${process.env.DEEPSEEK_API_KEY ? "已配置" : "未配置（可在网页设置中临时填写）"}`);
-    }
+    console.log("运行模式：模拟与真实 AI（在页面设置中切换）");
     console.log("按 Ctrl+C 停止服务。");
     console.log("");
     if (OPEN_BROWSER) openUrl(url);

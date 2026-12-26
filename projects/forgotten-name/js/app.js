@@ -51,6 +51,7 @@
   const MAX_HISTORY_MESSAGES = 12;
   const AUDIT_INTERVAL = 5;
   const DEFAULT_SETTINGS = {
+    mode: "mock",
     model: "deepseek-chat",
     temperature: 0.85,
     maxTokens: 2600
@@ -256,7 +257,7 @@
       "plotPercent", "plotTitle", "plotNode", "plotProgressBar", "plotFocus", "railAudit", "railAuditBar",
       "railDate", "railLocation", "railEvent", "railClues", "railNpcs",
       "modalBackdrop", "settingsModal", "savesModal", "confirmModal",
-      "proxyStatus", "sessionKeyInput", "toggleKeyVisibility", "modelSelect", "maxTokensSelect",
+      "proxyStatus", "modeSelect", "sessionKeyInput", "toggleKeyVisibility", "modelSelect", "maxTokensSelect",
       "temperatureRange", "temperatureOutput", "saveSettingsBtn", "saveSlots",
       "exportSaveBtn", "importSaveBtn", "importFileInput", "confirmTitle", "confirmMessage",
       "confirmActionBtn", "toastContainer"
@@ -498,6 +499,7 @@
   }
 
   function populateSettingsForm() {
+    dom.modeSelect.value = app.settings.mode === "ai" ? "ai" : "mock";
     dom.sessionKeyInput.value = app.sessionKey;
     dom.modelSelect.value = app.settings.model;
     dom.maxTokensSelect.value = String(app.settings.maxTokens);
@@ -516,11 +518,11 @@
       app.serverError = error.message;
     }
     updateServerUi();
-    if (app.serverStatus && !app.serverStatus.mock && !app.serverStatus.hasServerKey && !app.sessionKey) openSettingsModal();
+
   }
 
   function isApiReady() {
-    return Boolean(app.serverStatus?.mock || app.serverStatus?.hasServerKey || app.sessionKey);
+    return Boolean(app.serverStatus && (app.settings.mode !== "ai" || app.sessionKey));
   }
 
   function updateServerUi() {
@@ -528,9 +530,9 @@
     if (dom.landingServerState) {
       if (!status) {
         dom.landingServerState.textContent = "本地代理未连接";
-      } else if (status.mock) {
+      } else if (app.settings.mode !== "ai") {
         dom.landingServerState.textContent = "模拟引擎运行中 · 无需 API Key";
-      } else if (status.hasServerKey || app.sessionKey) {
+      } else if (app.sessionKey) {
         dom.landingServerState.textContent = "DeepSeek 密钥已配置 · 首次请求时验证";
       } else {
         dom.landingServerState.textContent = "本地代理已连接 · 等待配置 API Key";
@@ -538,8 +540,8 @@
     }
     if (dom.composerKeyState) {
       if (!status) dom.composerKeyState.textContent = "本地代理未连接";
-      else if (status.mock) dom.composerKeyState.textContent = "模拟引擎运行中";
-      else if (status.hasServerKey || app.sessionKey) dom.composerKeyState.textContent = "DeepSeek 密钥已配置（未验证）";
+      else if (app.settings.mode !== "ai") dom.composerKeyState.textContent = "模拟引擎运行中";
+      else if (app.sessionKey) dom.composerKeyState.textContent = "DeepSeek 密钥已配置（未验证）";
       else dom.composerKeyState.textContent = "配置 DeepSeek API Key";
     }
     const banner = dom.proxyStatus;
@@ -549,14 +551,9 @@
       banner.innerHTML = `${iconSvg("alert-circle")}<div><strong>本地代理未连接</strong><small>请通过 start.cmd 或 node server.mjs 启动，不要直接双击 index.html。</small></div>`;
       return;
     }
-    if (status.mock) {
+    if (app.settings.mode !== "ai") {
       banner.className = "status-banner status-banner--ok";
-      banner.innerHTML = `${iconSvg("check")}<div><strong>模拟引擎运行中</strong><small>界面与存档流程完整可用；使用真实剧情时请重启并配置 DeepSeek API Key。</small></div>`;
-      return;
-    }
-    if (status.hasServerKey) {
-      banner.className = "status-banner status-banner--ok";
-      banner.innerHTML = `${iconSvg("shield-check")}<div><strong>本地代理已配置服务端密钥</strong><small>默认模型：${escapeHtml(status.defaultModel || "deepseek-chat")}。无需在浏览器中填写 Key。</small></div>`;
+      banner.innerHTML = `${iconSvg("check")}<div><strong>模拟引擎运行中</strong><small>无需 API Key；可在设置中切换到真实 AI 模式。</small></div>`;
       return;
     }
     if (app.sessionKey) {
@@ -565,7 +562,7 @@
       return;
     }
     banner.className = "status-banner status-banner--warn";
-    banner.innerHTML = `${iconSvg("key-round")}<div><strong>尚未配置 DeepSeek API Key</strong><small>在下方填写本次会话密钥，或复制 .env.example 为 .env 后写入密钥并重启本地代理。</small></div>`;
+    banner.innerHTML = `${iconSvg("key-round")}<div><strong>尚未配置 DeepSeek API Key</strong><small>在下方填写本次会话密钥。</small></div>`;
   }
 
   function openSettingsModal() {
@@ -576,13 +573,19 @@
   }
 
   function saveSettingsFromForm() {
+    const enteredKey = dom.sessionKeyInput.value.trim();
+    if (dom.modeSelect.value === "ai" && !enteredKey) {
+      showToast("真实 AI 模式需要填写 DeepSeek API Key。", "error");
+      dom.sessionKeyInput.focus();
+      return;
+    }
     app.settings = {
+      mode: dom.modeSelect.value,
       model: dom.modelSelect.value,
       temperature: Number(dom.temperatureRange.value),
       maxTokens: Number(dom.maxTokensSelect.value)
     };
     localStorage.setItem(STORAGE.settings, JSON.stringify(app.settings));
-    const enteredKey = dom.sessionKeyInput.value.trim();
     app.sessionKey = enteredKey;
     if (enteredKey) sessionStorage.setItem(SESSION_KEY_STORAGE, enteredKey);
     else sessionStorage.removeItem(SESSION_KEY_STORAGE);
@@ -1201,7 +1204,7 @@
     if (!app.serverStatus) await checkServerStatus();
     if (!isApiReady()) {
       app.awaitingOpening = true;
-      showToast("请先配置 DeepSeek API Key，保存后会自动开始故事。", "error");
+      showToast(app.serverStatus ? "请先配置 DeepSeek API Key，保存后会自动开始故事。" : "服务器未连接，请检查服务状态。", "error");
       openSettingsModal();
       return;
     }
@@ -1268,7 +1271,7 @@
     if (!cleanAction || app.busy) return;
     if (!app.serverStatus) await checkServerStatus();
     if (!isApiReady()) {
-      showToast("请先在设置中配置 DeepSeek API Key。", "error");
+      showToast(app.serverStatus ? "请先在设置中配置 DeepSeek API Key。" : "服务器未连接，请检查服务状态。", "error");
       openSettingsModal();
       return;
     }
@@ -1423,7 +1426,7 @@
 
   async function sendDeepSeek(messages, overrides = {}) {
     const headers = { "Content-Type": "application/json" };
-    if (app.sessionKey) headers["x-deepseek-api-key"] = app.sessionKey;
+    if (app.settings.mode === "ai" && app.sessionKey) headers["x-deepseek-api-key"] = app.sessionKey;
     let response;
     try {
       response = await fetch("/api/chat", {
@@ -1431,6 +1434,7 @@
         headers,
         body: JSON.stringify({
           messages,
+          mode: app.settings.mode === "ai" ? "ai" : "mock",
           model: overrides.model || app.settings.model,
           temperature: overrides.temperature ?? app.settings.temperature,
           max_tokens: overrides.maxTokens ?? app.settings.maxTokens

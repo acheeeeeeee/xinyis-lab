@@ -6,40 +6,17 @@
 
 需要本机已安装 [Node.js 18 或更高版本](https://nodejs.org/)。
 
-### 方式一：使用 `.env`（推荐）
-
-1. 将 `.env.example` 复制为 `.env`。
-2. 在 `.env` 中填写：
-
-   ```dotenv
-   DEEPSEEK_API_KEY=sk-your-key-here
-   DEEPSEEK_MODEL=deepseek-chat
-   ```
-
-3. 双击 `start.cmd`。脚本会启动本地代理并自动打开浏览器。
-
-### 方式二：在页面中临时填写
-
-1. 直接双击 `start.cmd`。
-2. 点击页面右上角的设置按钮，将 API Key 填入“本次会话 API Key”。
-3. 密钥只保存在当前标签页的 `sessionStorage` 中，关闭标签页后清除，不会写入存档。
-
-也可以在 PowerShell 中启动：
-
 ```powershell
-$env:DEEPSEEK_API_KEY = "sk-your-key-here"
 node server.mjs --open
 ```
 
-## 无需密钥预览界面
+默认是模拟模式，无需 API Key。进入设置可切换为真实 AI 模式，并填写自己的 DeepSeek API Key；密钥只保存在当前标签页的 sessionStorage，关闭标签页后清除。模式和其他非密钥设置保存在 localStorage。两个模式无需重启即可切换。模拟剧情为演示内容。
 
-模拟模式可以完整跑通角色创建、剧情回合、线索、人物、档案和存档流程：
+## Render 部署
 
-```powershell
-node server.mjs --open --mock
-```
+使用 Node 环境，启动命令 `node server.mjs`。设置 `HOST=0.0.0.0`、`HWFN_PUBLIC=1` 和 `HWFN_PUBLIC_ORIGIN=https://你的域名`（不带末尾斜杠）；Render 提供 `PORT` 和 HTTPS。公开模式按该来源校验聊天请求，且不会使用服务器默认 API Key。不要在部署环境中配置访客密钥。
 
-模拟模式返回固定演示剧情，不代表真实 AI 质量。
+真实 AI 请求按直接连接地址限制为每分钟 20 次；在反向代理后多个访客可能共享额度。限制仅保存在当前进程内，重启或多实例不共享，生产环境可在可信网关增加分布式限流。不要信任客户端提供的转发地址。
 
 ## 功能
 
@@ -52,7 +29,7 @@ node server.mjs --open --mock
 - 人物关系页：记录关系、信任、态度、最后见面地点与共同经历
 - 玩家档案、成长记录、重大选择与调查手记
 - 自动存档、3 个手动存档位、JSON 导出与导入
-- 本地代理保管服务端密钥，浏览器端不直接请求 DeepSeek
+- 服务器代理转发访客的会话密钥，浏览器端不直接请求 DeepSeek
 - 桌面端与手机端响应式布局
 
 ## 项目结构
@@ -65,8 +42,6 @@ hogwarts-forgotten-name/
 ├─ js/world-data.js        从 5 份 DOCX 编译出的世界资料
 ├─ assets/                 原创城堡场景与徽记 SVG
 ├─ server.mjs              静态文件服务与 DeepSeek 转发代理
-├─ start.cmd / start.ps1   Windows 启动脚本
-├─ tools/compile_sources.py  原始 DOCX 重新编译脚本
 └─ .env.example
 ```
 
@@ -99,7 +74,7 @@ hogwarts-forgotten-name/
 
 **页面显示“本地代理未连接”**
 
-不要直接双击 `index.html`。请通过 `start.cmd` 或 `node server.mjs` 启动，并使用终端中显示的 `http://127.0.0.1:端口` 地址。
+不要直接双击 `index.html`。请通过 `node server.mjs` 启动，并使用终端中显示的 `http://127.0.0.1:端口` 地址。
 
 **DeepSeek 返回 401**
 
